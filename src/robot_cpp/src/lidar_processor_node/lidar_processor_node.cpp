@@ -1,4 +1,4 @@
-#include "robot_cpp/lidar_processor_node/lidar_processor_node.hpp"
+#include "lidar_processor_node/lidar_processor_node.hpp"
 
 #include <cmath>
 #include <cstring>
@@ -119,16 +119,16 @@ void LidarProcessorNode::lidar_callback(
     // Debug
     // ---------------------------------------------------------
 
-    RCLCPP_INFO_THROTTLE(
-        this->get_logger(),
-        *this->get_clock(),
-        2000,
-        "LiDAR: %zu points | ground: %zu | non-ground: %zu | min: %.2f m",
-        filtered_points.size(),
-        segmentation_result.ground_points.size(),
-        segmentation_result.non_ground_points.size(),
-        environment_data.min_distance
-    );
+    // RCLCPP_INFO_THROTTLE(
+    //     this->get_logger(),
+    //     *this->get_clock(),
+    //     2000,
+    //     "LiDAR: %zu points | ground: %zu | non-ground: %zu | min: %.2f m",
+    //     filtered_points.size(),
+    //     segmentation_result.ground_points.size(),
+    //     segmentation_result.non_ground_points.size(),
+    //     environment_data.min_distance
+    // );
 }
 
 std::vector<LidarPoint> LidarProcessorNode::point_cloud_to_points(const sensor_msgs::msg::PointCloud2 &msg) const

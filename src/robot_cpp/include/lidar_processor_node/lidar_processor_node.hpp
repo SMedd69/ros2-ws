@@ -9,10 +9,10 @@
 
 #include "robot_interfaces/msg/lidar_environment.hpp"
 
-#include "robot_cpp/lidar_processor_node/lidar_point.hpp"
-#include "robot_cpp/lidar_processor_node/lidar_filter.hpp"
-#include "robot_cpp/lidar_processor_node/lidar_segmentation.hpp"
-#include "robot_cpp/lidar_processor_node/lidar_environment.hpp"
+#include "lidar_processor_node/lidar_point.hpp"
+#include "lidar_processor_node/lidar_filter.hpp"
+#include "lidar_processor_node/lidar_segmentation.hpp"
+#include "lidar_processor_node/lidar_environment.hpp"
 
 class LidarProcessorNode : public rclcpp::Node
 {

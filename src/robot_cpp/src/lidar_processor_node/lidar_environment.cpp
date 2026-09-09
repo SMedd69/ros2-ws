@@ -1,4 +1,4 @@
-#include "robot_cpp/lidar_processor_node/lidar_environment.hpp"
+#include "lidar_processor_node/lidar_environment.hpp"
 
 #include <cmath>
 #include <limits>
@@ -39,18 +39,13 @@ LidarEnvironmentData LidarEnvironment::analyze(
     //
     // angle = atan2(y, x)
     //
-    //        LEFT
-    //          /
-    //         /
+    //      LEFT
     //        ↑
     //        │
     //        │ FRONT
     //        │
     //        ↓
-    //
-    //          \
-    //           \
-    //          RIGHT
+    //      RIGHT
     // ---------------------------------------------------------
 
     float front_distance = std::numeric_limits<float>::max();

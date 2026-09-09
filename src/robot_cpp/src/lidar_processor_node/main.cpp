@@ -1,5 +1,5 @@
 #include "rclcpp/rclcpp.hpp"
-#include "robot_cpp/lidar_processor_node/lidar_processor_node.hpp"
+#include "lidar_processor_node/lidar_processor_node.hpp"
 
 int main(int argc, char *argv[])
 {

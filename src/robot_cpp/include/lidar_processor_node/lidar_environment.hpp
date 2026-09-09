@@ -3,7 +3,7 @@
 
 #include <vector>
 
-#include "robot_cpp/lidar_processor_node/lidar_point.hpp"
+#include "lidar_processor_node/lidar_point.hpp"
 
 struct LidarEnvironmentData
 {
