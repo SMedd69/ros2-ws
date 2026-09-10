@@ -379,8 +379,13 @@
             <wheel_radius>0.15</wheel_radius>
 
             <topic>/cmd_vel</topic>
+        </plugin>
+    </gazebo>
 
-            <odom_publish_frequency>30</odom_publish_frequency>
+    <gazebo>
+        <plugin
+            filename="gz-sim-joint-state-publisher-system"
+            name="gz::sim::systems::JointStatePublisher">
         </plugin>
     </gazebo>
 </robot>
