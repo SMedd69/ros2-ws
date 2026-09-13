@@ -322,6 +322,46 @@
     </joint>
 
     <!-- ================================================== -->
+    <!-- IMU                                                 -->
+    <!-- ================================================== -->
+
+    <link name="imu_link">
+        <visual>
+            <origin xyz="0 0 0"/>
+
+            <geometry>
+                <cylinder radius="0.025" length="0.02" />
+            </geometry>
+
+            <material name="imu_color">
+                <color rgba="1.0 0.0 0.0 1.0"/>
+            </material>
+        </visual>
+        <inertial>
+            <origin xyz="0 0 0"/>
+
+            <mass value="0.05"/>
+
+            <inertia
+                ixx="0.00001"
+                ixy="0.0"
+                ixz="0.0"
+                iyy="0.00001"
+                iyz="0.0"
+                izz="0.00001"
+            />
+        </inertial>
+    </link>
+
+    <!-- Position de l'IMU -->
+    <joint name="imu_joint" type="fixed">
+        <parent link="base_link"/>
+        <child link="imu_link"/>
+
+        <origin xyz="0 0 0.066" rpy="0 0 0"/>
+    </joint>
+
+    <!-- ================================================== -->
     <!-- CAPTEUR LiDAR GAZEBO                               -->
     <!-- ================================================== -->
     <gazebo reference="lidar_link">
@@ -387,5 +427,18 @@
             filename="gz-sim-joint-state-publisher-system"
             name="gz::sim::systems::JointStatePublisher">
         </plugin>
+    </gazebo>
+
+    <gazebo reference="imu_link">
+        <sensor name="imu_sensor" type="imu">
+
+            <topic>/simulation/imu</topic>
+
+            <update_rate>100</update_rate>
+
+            <always_on>true</always_on>
+
+            <visualize>false</visualize>
+        </sensor>
     </gazebo>
 </robot>
