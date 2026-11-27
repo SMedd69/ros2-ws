@@ -56,7 +56,8 @@ def generate_launch_description():
                 "robot_description": Command([
                     "xacro ",
                     robot_file
-                ])
+                ]),
+                "use_sim_time": True,
             }
         ]
     )
@@ -132,11 +133,23 @@ def generate_launch_description():
         output="screen"
     )
 
+    # ================================================
+    # Bridge clock
+    # ================================================
+    clock_bridge = Node(
+        package="ros_gz_bridge",
+        executable="parameter_bridge",
+        name="clock_bridge",
+        arguments=["/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock"],
+        output="screen"
+    )
+
     return LaunchDescription([
         gazebo,
         robot_state_publisher,
         spawn_robot,
         joint_state_bridge,
         cmd_vel_bridge,
-        imu_bridge
+        imu_bridge,
+        clock_bridge
     ])

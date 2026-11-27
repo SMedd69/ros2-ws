@@ -4,26 +4,33 @@
 
 #include <tf2/LinearMath/Matrix3x3.h>
 
+#include <rclcpp/create_timer.hpp>
+
 LocalizationNode::LocalizationNode()
   : Node("localization_node"),
     last_odometry_received_(this->get_clock()->now()),
     last_imu_received_(this->get_clock()->now()),
+    last_estimator_timestamp_(this->get_clock()->now()),
+    estimator_initialized_(false),
     odometry_available_(false),
     imu_available_(false),
+    new_odometry_available_(false),
     odometry_received_(false),
     imu_received_(false),
-    estimator_initialized_(false),
-    x_(0.0), y_(0.0), z_(0.0),
-    roll_(0.0), pitch_(0.0), yaw_(0.0),
-    linear_velocity_x_(0.0), linear_velocity_y_(0.0), linear_velocity_z_(0.0),
-    angular_velocity_x_(0.0), angular_velocity_y_(0.0), angular_velocity_z_(0.0),
     position_variance_(0.01),
     orientation_variance_(0.05),
     velocity_variance_(0.02),
-    angular_velocity_variance_(0.01),
-    state_{},
-    state_covariance_{}
+    angular_velocity_variance_(0.01)
 {
+  // --------------------------------------------------
+  // Initialize estimator
+  // --------------------------------------------------
+  state_.setZero();
+
+  initializeStateCovariance();
+  initializeProcessNoise();
+  initializeMeasurementModel();
+
   // --------------------------------------------------
   // Odometry
   // --------------------------------------------------
@@ -61,14 +68,12 @@ LocalizationNode::LocalizationNode()
   // --------------------------------------------------
   // Estimator
   // --------------------------------------------------
-  estimator_timer_ = this->create_wall_timer(
+  estimator_timer_ = rclcpp::create_timer(
+    this,
+    this->get_clock(),
     std::chrono::milliseconds(10),
     std::bind(&LocalizationNode::estimatorTimerCallback, this)
   );
-
-  initializeStateCovariance();
-  initializeProcessNoise();
-  initializeMeasurementModel();
 
   RCLCPP_INFO(this->get_logger(), "Localization node started");
 }
@@ -328,46 +333,89 @@ void LocalizationNode::correctWithOdometry()
     * state_covariance_;
 }
 
+
 void LocalizationNode::predictState(double dt)
 {
+  const double yaw = state_(YAW);
+
+  const double vx = state_(VX);
+  const double vy = state_(VY);
+  const double vz = state_(VZ);
+
+  const double cos_yaw = std::cos(yaw);
+  const double sin_yaw = std::sin(yaw);
+
   // --------------------------------------------------
   // Position prediction
+  // Local frame -> Odometry frame
   // --------------------------------------------------
-
-  state_(0) += state_(6) * dt;
-  state_(1) += state_(7) * dt;
-  state_(2) += state_(8) * dt;
+  state_(X) += (cos_yaw * vx - sin_yaw * vy) * dt;
+  state_(Y) += (sin_yaw * vx + cos_yaw * vy) * dt;
+  state_(Z) += vz * dt;
 
   // --------------------------------------------------
   // Orientation prediction
   // --------------------------------------------------
+  state_(ROLL) += state_(WX) * dt;
+  state_(PITCH) += state_(WY) * dt;
+  state_(YAW) += state_(WZ) * dt;
 
-  state_(3) += state_(9) * dt;
-  state_(4) += state_(10) * dt;
-  state_(5) += state_(11) * dt;
-
-  state_(3) = normalizeAngle(state_(3));
-  state_(4) = normalizeAngle(state_(4));
-  state_(5) = normalizeAngle(state_(5));
+  // --------------------------------------------------
+  // Normalize angles
+  // --------------------------------------------------
+  state_(ROLL) = normalizeAngle(state_(ROLL));
+  state_(PITCH) = normalizeAngle(state_(PITCH));
+  state_(YAW) = normalizeAngle(state_(YAW));
 }
 
-void LocalizationNode::predictCovariance(double dt)
+
+void LocalizationNode::predictCovariance(const StateMatrix& F)
 {
-  Eigen::Matrix<double, 12, 12> F;
-
-  F.setIdentity();
-
-  // Position ← linear velocity
-  F(0, 6) = dt;
-  F(1, 7) = dt;
-  F(2, 8) = dt;
-
-  // Orientation ← angular velocity
-  F(3, 9) = dt;
-  F(4, 10) = dt;
-  F(5, 11) = dt;
-
   state_covariance_ = F * state_covariance_ * F.transpose() + process_noise_;
+}
+
+LocalizationNode::StateMatrix
+LocalizationNode::computeStateJacobian(double dt) const
+{
+  StateMatrix F = StateMatrix::Identity();
+
+  const double yaw = state_(YAW);
+
+  const double vx = state_(VX);
+  const double vy = state_(VY);
+
+  const double cos_yaw = std::cos(yaw);
+  const double sin_yaw = std::sin(yaw);
+
+  // --------------------------------------------------
+  // Position X derivatives
+  // --------------------------------------------------
+  F(X, YAW) = (-sin_yaw * vx - cos_yaw * vy) * dt;
+
+  F(X, VX) = cos_yaw * dt;
+  F(X, VY) = -sin_yaw * dt;
+
+  // --------------------------------------------------
+  // Position Y derivatives
+  // --------------------------------------------------
+  F(Y, YAW) = (cos_yaw * vx - sin_yaw * vy) * dt;
+
+  F(Y, VX) = sin_yaw * dt;
+  F(Y, VY) = cos_yaw * dt;
+
+  // --------------------------------------------------
+  // Position Z derivative
+  // --------------------------------------------------
+  F(Z, VZ) = dt;
+
+  // --------------------------------------------------
+  // Orientation derivatives
+  // --------------------------------------------------
+  F(ROLL, WX) = dt;
+  F(PITCH, WY) = dt;
+  F(YAW, WZ) = dt;
+
+  return F;
 }
 
 void LocalizationNode::publishLocalization()
@@ -574,8 +622,10 @@ void LocalizationNode::estimatorTimerCallback()
   // --------------------------------------------------
   // Prediction
   // --------------------------------------------------
+  const StateMatrix F = computeStateJacobian(dt);
+
   predictState(dt);
-  predictCovariance(dt);
+  predictCovariance(F);
 
   // --------------------------------------------------
   // Odometry correction

@@ -19,6 +19,26 @@ public:
   LocalizationNode();
 
 private:
+  enum StateIndex : int
+  {
+    X = 0,
+    Y,
+    Z,
+
+    ROLL,
+    PITCH,
+    YAW,
+
+    VX,
+    VY,
+    VZ,
+
+    WX,
+    WY,
+    WZ,
+
+    STATE_SIZE
+  };
 
   void odometryCallback(const nav_msgs::msg::Odometry::SharedPtr msg);
   void imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg);
@@ -34,7 +54,7 @@ private:
   void correctWithOdometry();
 
   void predictState(double dt);
-  void predictCovariance(double dt);
+  void predictCovariance(const Eigen::Matrix<double, STATE_SIZE, STATE_SIZE>& F);
 
   void publishLocalization();
   void estimatorTimerCallback();
@@ -52,8 +72,6 @@ private:
   rclcpp::Time last_odometry_received_;
   rclcpp::Time last_imu_received_;
 
-  rclcpp::Time last_odom_timestamp_;
-
   rclcpp::TimerBase::SharedPtr estimator_timer_;
   rclcpp::Time last_estimator_timestamp_;
   bool estimator_initialized_;
@@ -70,23 +88,6 @@ private:
   bool odometry_received_;
   bool imu_received_;
 
-  // Estimated state
-  double x_;
-  double y_;
-  double z_;
-
-  double roll_;
-  double pitch_;
-  double yaw_;
-
-  double linear_velocity_x_;
-  double linear_velocity_y_;
-  double linear_velocity_z_;
-
-  double angular_velocity_x_;
-  double angular_velocity_y_;
-  double angular_velocity_z_;
-
   // Fusion parameter
   double position_variance_;
   double orientation_variance_;
@@ -96,11 +97,17 @@ private:
   // --------------------------------------------------
   // State estimation
   // --------------------------------------------------
-  Eigen::Matrix<double, 12, 1> state_;
-  Eigen::Matrix<double, 12, 12> state_covariance_;
-  Eigen::Matrix<double, 12, 12> process_noise_;
-  Eigen::Matrix<double, 12, 12> measurement_noise_;
-  Eigen::Matrix<double, 12, 12> measurement_matrix_;
+  using StateVector = Eigen::Matrix<double, STATE_SIZE, 1>;
+  using StateMatrix = Eigen::Matrix<double, STATE_SIZE, STATE_SIZE>;
+  
+  StateMatrix computeStateJacobian(double dt) const;
+
+  StateVector state_;
+
+  StateMatrix state_covariance_;
+  StateMatrix process_noise_;
+  StateMatrix measurement_noise_;
+  StateMatrix measurement_matrix_;
 };
 
 #endif // LOCALIZATION_NODE_HPP
