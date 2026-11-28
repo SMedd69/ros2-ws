@@ -26,6 +26,7 @@ add_executable(evaluation_node
     src/evaluation/odometry_error_calculator.cpp
     src/evaluation/running_statistics.cpp
     src/evaluation/pose_error_metrics.cpp
+    src/evaluation/evaluation_metrics.cpp
 )
 
 target_include_directories(evaluation_node PRIVATE
@@ -151,6 +152,38 @@ if(BUILD_TESTING)
         test_running_statistics
         PRIVATE
         include
+    )
+
+    ament_add_gtest(
+        test_pose_error_metrics
+        test/test_pose_error_metrics.cpp
+        src/evaluation/pose_error_metrics.cpp
+        src/evaluation/running_statistics.cpp
+    )
+
+    target_include_directories(
+        test_pose_error_metrics
+        PRIVATE
+        include
+    )
+
+    ament_add_gtest(
+        test_evaluation_metrics
+        test/test_evaluation_metrics.cpp
+        src/evaluation/evaluation_metrics.cpp
+        src/evaluation/pose_error_metrics.cpp
+        src/evaluation/running_statistics.cpp
+    )
+
+    target_include_directories(
+        test_evaluation_metrics
+        PRIVATE
+        include
+    )
+
+    ament_target_dependencies(
+        test_evaluation_metrics
+        rclcpp
     )
 endif()
 

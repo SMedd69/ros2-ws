@@ -5,7 +5,11 @@
 #include <chrono>
 #include <functional>
 #include <cmath>
+#include <iomanip>
+#include <sstream>
 #include <stdexcept>
+#include <string>
+#include <optional>
 
 EvaluationNode::EvaluationNode()
     : Node("evaluation_node")
@@ -84,6 +88,21 @@ EvaluationNode::EvaluationNode()
             0.0
         );
 
+    report_interval_ = this->declare_parameter<double>(
+        "report_interval",
+        5.0
+    );
+
+    if (!std::isfinite(report_interval_) ||
+        report_interval_ < 0.1 ||
+        report_interval_ > 3600.0)
+    {
+        throw std::invalid_argument(
+            "report_interval must be between "
+            "0.1 and 3600 seconds"
+        );
+    }
+
     aligner_ = OdometryAligner(
         ground_truth_offset_x,
         ground_truth_offset_y,
@@ -149,9 +168,29 @@ EvaluationNode::EvaluationNode()
         )
     );
 
+    report_timer_ = this->create_wall_timer(
+        std::chrono::duration_cast<
+            std::chrono::nanoseconds
+        >(
+            std::chrono::duration<double>(
+                report_interval_
+            )
+        ),
+        std::bind(
+            &EvaluationNode::reportTimerCallback,
+            this
+        )
+    );
+
     RCLCPP_INFO(
         this->get_logger(),
         "Evaluation node initialized"
+    );
+
+    RCLCPP_INFO(
+        this->get_logger(),
+        "Evaluation report interval: %.2f s",
+        report_interval_
     );
 }
 
@@ -373,6 +412,37 @@ void EvaluationNode::statusTimerCallback()
 
         evaluation_rate
     );
+
+    const std::uint64_t metrics_accepted =
+        metrics_.count();
+
+    const std::uint64_t metrics_total =
+        metrics_accepted + metrics_rejected_count_;
+
+    const double metrics_rate =
+        metrics_total > 0
+        ? 100.0 *
+            static_cast<double>(metrics_accepted) /
+            static_cast<double>(metrics_total)
+        : 0.0;
+
+    RCLCPP_INFO(
+        this->get_logger(),
+
+        "Metrics | Accepted: %llu"
+        " | Rejected: %llu"
+        " | Rate: %.2f%%",
+
+        static_cast<unsigned long long>(
+            metrics_accepted
+        ),
+
+        static_cast<unsigned long long>(
+            metrics_rejected_count_
+        ),
+
+        metrics_rate
+    );
 }
 
 void EvaluationNode::synchronizationTimerCallback()
@@ -559,12 +629,33 @@ void EvaluationNode::processAlignedSample(const AlignedSample& sample)
     processEvaluationSample(evaluation_sample);
 }
 
-void EvaluationNode::processEvaluationSample(const EvaluationSample& sample)
+void EvaluationNode::processEvaluationSample(
+    const EvaluationSample& sample
+)
 {
-    constexpr double RAD_TO_DEG = 180.0 / 3.14159265358979323846;
+    // Update cumulative evaluation metrics.
+    if (!metrics_.add(sample))
+    {
+        metrics_rejected_count_++;
 
-    const auto& odometry_error = sample.odometry_error;
-    const auto& localization_error = sample.localization_error;
+        RCLCPP_WARN_THROTTLE(
+            this->get_logger(),
+            *this->get_clock(),
+            2000,
+            "Failed to update evaluation metrics"
+        );
+
+        return;
+    }
+
+    constexpr double RAD_TO_DEG =
+        180.0 / 3.14159265358979323846;
+
+    const auto& odometry_error =
+        sample.odometry_error;
+
+    const auto& localization_error =
+        sample.localization_error;
 
     RCLCPP_INFO_THROTTLE(
         this->get_logger(),
@@ -573,17 +664,15 @@ void EvaluationNode::processEvaluationSample(const EvaluationSample& sample)
 
         "EVALUATION | t: %.6f"
 
-        " | ODOM: "
-        "[Position: %.6f m"
-        ", Longitudinal: %+.6f m"
-        ", Lateral: %+.6f m"
-        ", Yaw: %+.3f deg]"
+        " | ODOM: [Position: %.6f m,"
+        " Longitudinal: %+.6f m,"
+        " Lateral: %+.6f m,"
+        " Yaw: %+.3f deg]"
 
-        " | EKF: "
-        "[Position: %.6f m"
-        ", Longitudinal: %+.6f m"
-        ", Lateral: %+.6f m"
-        ", Yaw: %+.3f deg]",
+        " | EKF: [Position: %.6f m,"
+        " Longitudinal: %+.6f m,"
+        " Lateral: %+.6f m,"
+        " Yaw: %+.3f deg]",
 
         sample.aligned_sample.timestamp.seconds(),
 
@@ -622,6 +711,9 @@ void EvaluationNode::resetSynchronization()
     evaluated_sample_count_ = 0;
     evaluation_failed_count_ = 0;
 
+    metrics_.reset();
+    metrics_rejected_count_ = 0;
+
     reference_sample_count_ = 0;
 
     synchronized_sample_count_ = 0;
@@ -633,4 +725,207 @@ void EvaluationNode::resetSynchronization()
     overflow_sample_count_ = 0;
 
     synchronization_clock_initialized_ = false;
+}
+
+void EvaluationNode::reportTimerCallback()
+{
+    if (metrics_.empty())
+    {
+        return;
+    }
+
+    const auto report = metrics_.getReport();
+
+    logEvaluationReport(report);
+}
+
+void EvaluationNode::logEvaluationReport(
+    const EvaluationReport& report
+)
+{
+    constexpr double RAD_TO_DEG =
+        180.0 / 3.14159265358979323846;
+
+    std::ostringstream stream;
+
+    stream << std::fixed
+           << std::setprecision(6);
+
+    const auto formatImprovement =
+        [](const std::optional<double>& value)
+        -> std::string
+    {
+        if (!value.has_value())
+        {
+            return "N/A";
+        }
+
+        std::ostringstream output;
+
+        output << std::fixed
+               << std::setprecision(2)
+               << std::showpos
+               << value.value()
+               << " %";
+
+        return output.str();
+    };
+
+    const auto appendMetric =
+        [&stream, &formatImprovement](
+            const char* name,
+            const StatisticsSummary& odometry,
+            const StatisticsSummary& localization,
+            const std::optional<double>& improvement,
+            double scale,
+            const char* unit
+        )
+    {
+        stream << "\n"
+               << name
+               << " (" << unit << ")\n";
+
+        stream << std::left
+               << std::setw(20) << "Metric"
+               << std::right
+               << std::setw(16) << "ODOM"
+               << std::setw(16) << "EKF"
+               << "\n";
+
+        stream << std::string(52, '-')
+               << "\n";
+
+        const auto appendRow =
+            [&stream, scale](
+                const char* label,
+                double odometry_value,
+                double localization_value
+            )
+        {
+            stream << std::left
+                   << std::setw(20) << label
+
+                   << std::right
+                   << std::setw(16)
+                   << odometry_value * scale
+
+                   << std::setw(16)
+                   << localization_value * scale
+
+                   << "\n";
+        };
+
+        appendRow(
+            "RMSE",
+            odometry.rmse,
+            localization.rmse
+        );
+
+        appendRow(
+            "MAE",
+            odometry.mae,
+            localization.mae
+        );
+
+        appendRow(
+            "Mean",
+            odometry.mean,
+            localization.mean
+        );
+
+        appendRow(
+            "Std deviation",
+            odometry.standard_deviation,
+            localization.standard_deviation
+        );
+
+        appendRow(
+            "Max absolute",
+            odometry.max_absolute,
+            localization.max_absolute
+        );
+
+        appendRow(
+            "Final error",
+            odometry.last,
+            localization.last
+        );
+
+        stream << "RMSE improvement: "
+               << formatImprovement(improvement)
+               << "\n";
+    };
+
+    stream << "\n"
+           << std::string(60, '=')
+           << "\n";
+
+    stream << "              ROBOT EVALUATION REPORT\n";
+
+    stream << std::string(60, '=')
+           << "\n";
+
+    stream << "Samples:         "
+           << report.count
+           << "\n";
+
+    stream << "Rejected:        "
+           << metrics_rejected_count_
+           << "\n";
+
+    stream << "Start timestamp: "
+           << report.start_timestamp.seconds()
+           << " s\n";
+
+    stream << "End timestamp:   "
+           << report.end_timestamp.seconds()
+           << " s\n";
+
+    stream << "Duration:        "
+           << report.duration
+           << " s\n";
+
+    appendMetric(
+        "POSITION ERROR",
+        report.odometry.position,
+        report.localization.position,
+        report.improvement.position,
+        1.0,
+        "m"
+    );
+
+    appendMetric(
+        "LONGITUDINAL ERROR",
+        report.odometry.longitudinal,
+        report.localization.longitudinal,
+        report.improvement.longitudinal,
+        1.0,
+        "m"
+    );
+
+    appendMetric(
+        "LATERAL ERROR",
+        report.odometry.lateral,
+        report.localization.lateral,
+        report.improvement.lateral,
+        1.0,
+        "m"
+    );
+
+    appendMetric(
+        "YAW ERROR",
+        report.odometry.yaw,
+        report.localization.yaw,
+        report.improvement.yaw,
+        RAD_TO_DEG,
+        "deg"
+    );
+
+    stream << std::string(60, '=');
+
+    RCLCPP_INFO(
+        this->get_logger(),
+        "%s",
+        stream.str().c_str()
+    );
 }

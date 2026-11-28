@@ -11,6 +11,8 @@
 #include "evaluation/aligned_sample.hpp"
 #include "evaluation/odometry_error_calculator.hpp"
 #include "evaluation/evaluation_sample.hpp"
+#include "evaluation/evaluation_metrics.hpp"
+#include "evaluation/evaluation_report.hpp"
 
 #include <deque>
 #include <cstddef>
@@ -59,40 +61,37 @@ private:
     void processSynchronizedSample(const SynchronizedSample& sample);
     void processAlignedSample(const AlignedSample& sample);
     void processEvaluationSample(const EvaluationSample& sample);
+    void reportTimerCallback();
+
+    void logEvaluationReport(const EvaluationReport& report);
 
     void resetSynchronization();
 
-  void checkSource(
-      OdometrySource &source,
-      const char *source_name);
+    void checkSource(OdometrySource &source, const char *source_name);
 
-  void statusTimerCallback();
+    void statusTimerCallback();
 
-  // Subscribers
-  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr
-      ground_truth_subscription_;
+    // Subscribers
+    rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr ground_truth_subscription_;
+    rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odometry_subscription_;
+    rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr localization_subscription_;
 
-  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr
-      odometry_subscription_;
+    // Sources
+    OdometrySource ground_truth_source_;
+    OdometrySource odometry_source_;
+    OdometrySource localization_source_;
 
-  rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr
-      localization_subscription_;
+    // Timers
+    rclcpp::TimerBase::SharedPtr status_timer_;
 
-  // Sources
-  OdometrySource ground_truth_source_;
-  OdometrySource odometry_source_;
-  OdometrySource localization_source_;
-
-  // Timers
-  rclcpp::TimerBase::SharedPtr status_timer_;
-
-  // Parameters
-  double source_timeout_;
+    // Parameters
+    double source_timeout_;
 
   // Synchronization
     OdometrySynchronizer synchronizer_;
     OdometryAligner aligner_;
     OdometryErrorCalculator error_calculator_;
+    EvaluationMetrics metrics_;
 
     std::deque<rclcpp::Time> pending_timestamps_;
 
@@ -122,10 +121,15 @@ private:
     std::uint64_t evaluated_sample_count_{0};
     std::uint64_t evaluation_failed_count_{0};
 
+    std::uint64_t metrics_rejected_count_{0};
+
     // Clock monitoring
     rclcpp::Time last_synchronization_time_{
         0, 0, RCL_ROS_TIME
     };
+
+    rclcpp::TimerBase::SharedPtr report_timer_;
+    double report_interval_{5.0};
 
     bool synchronization_clock_initialized_{false};
 };
