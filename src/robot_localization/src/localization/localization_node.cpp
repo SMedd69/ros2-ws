@@ -1,7 +1,10 @@
 #include "localization/localization_node.hpp"
 
 #include <cmath>
+#include <algorithm>
+#include <stdexcept>
 
+#include <tf2/LinearMath/Quaternion.h>
 #include <tf2/LinearMath/Matrix3x3.h>
 
 #include <rclcpp/create_timer.hpp>
@@ -17,6 +20,7 @@ LocalizationNode::LocalizationNode()
     new_odometry_available_(false),
     odometry_received_(false),
     imu_received_(false),
+    new_imu_available_(false),
     position_variance_(0.01),
     orientation_variance_(0.05),
     velocity_variance_(0.02),
@@ -30,6 +34,21 @@ LocalizationNode::LocalizationNode()
   initializeStateCovariance();
   initializeProcessNoise();
   initializeMeasurementModel();
+
+  imu_max_measurement_age_ = this->declare_parameter<double>("imu_max_measurement_age", 0.1);
+  imu_min_yaw_rate_variance_ = this->declare_parameter<double>("imu_min_yaw_rate_variance", 0.0025);
+
+  if (
+    !std::isfinite(imu_max_measurement_age_) ||
+    !std::isfinite(imu_min_yaw_rate_variance_) ||
+    imu_max_measurement_age_ <= 0.0 ||
+    imu_min_yaw_rate_variance_ <= 0.0
+  )
+  {
+    throw std::invalid_argument("Invalid IMU fusion parameters");
+  }
+
+  initializeImuMeasurementModel();
 
   // --------------------------------------------------
   // Odometry
@@ -105,6 +124,8 @@ void LocalizationNode::imuCallback(const sensor_msgs::msg::Imu::SharedPtr msg)
   last_imu_received_ = this->get_clock()->now();
 
   latest_imu_ = *msg;
+
+  new_imu_available_ = true;
 
   imu_received_ = true;
 
@@ -333,7 +354,6 @@ void LocalizationNode::correctWithOdometry()
     * state_covariance_;
 }
 
-
 void LocalizationNode::predictState(double dt)
 {
   const double yaw = state_(YAW);
@@ -367,7 +387,6 @@ void LocalizationNode::predictState(double dt)
   state_(PITCH) = normalizeAngle(state_(PITCH));
   state_(YAW) = normalizeAngle(state_(YAW));
 }
-
 
 void LocalizationNode::predictCovariance(const StateMatrix& F)
 {
@@ -418,7 +437,7 @@ LocalizationNode::computeStateJacobian(double dt) const
   return F;
 }
 
-void LocalizationNode::publishLocalization()
+void LocalizationNode::publishLocalization(const rclcpp::Time& timestamp)
 {
   nav_msgs::msg::Odometry localization;
 
@@ -426,9 +445,9 @@ void LocalizationNode::publishLocalization()
   // Header
   // --------------------------------------------------
 
-  localization.header.stamp = this->get_clock()->now();
+  localization.header.stamp = timestamp;
   localization.header.frame_id = "odom";
-  localization.child_frame_id = "base_link";
+  localization.child_frame_id = "base_root";
 
   // --------------------------------------------------
   // Position
@@ -637,7 +656,287 @@ void LocalizationNode::estimatorTimerCallback()
   }
 
   // --------------------------------------------------
+  // IMU correction
+  // --------------------------------------------------
+  if (new_imu_available_)
+  {
+    correctWithImu();
+    new_imu_available_ = false;
+  }
+
+  // --------------------------------------------------
   // Publication
   // --------------------------------------------------
-  publishLocalization();
+  publishLocalization(current_timestamp);
+}
+
+void LocalizationNode::initializeImuMeasurementModel()
+{
+  imu_measurement_matrix_.setZero();
+
+  imu_measurement_matrix_(0, WZ) = 1.0;
+}
+
+bool LocalizationNode::computeImuYawRate(const sensor_msgs::msg::Imu& imu, double& yaw_rate,double& variance) const
+{
+  // --------------------------------------------------
+  // Measurement availability
+  // --------------------------------------------------
+
+  if (
+    imu.orientation_covariance[0] == -1.0 ||
+    imu.angular_velocity_covariance[0] == -1.0
+  )
+  {
+    return false;
+  }
+
+  // Current robot configuration:
+  // imu_link axes are aligned with base_link.
+
+  if (imu.header.frame_id != "imu_link")
+  {
+    return false;
+  }
+
+  // --------------------------------------------------
+  // Quaternion to Euler angles
+  // --------------------------------------------------
+
+  tf2::Quaternion q(
+    imu.orientation.x,
+    imu.orientation.y,
+    imu.orientation.z,
+    imu.orientation.w
+  );
+
+  const double norm_squared = q.length2();
+
+  if (
+    !std::isfinite(norm_squared) ||
+    norm_squared < 1e-12
+  )
+  {
+    return false;
+  }
+
+  q.normalize();
+
+  double roll;
+  double pitch;
+  double yaw;
+
+  tf2::Matrix3x3(q).getRPY(
+    roll,
+    pitch,
+    yaw
+  );
+
+  const double cos_pitch = std::cos(pitch);
+
+  // Avoid Euler angle singularities
+  if (std::abs(cos_pitch) < 0.1)
+  {
+    return false;
+  }
+
+  // --------------------------------------------------
+  // Compensated yaw rate
+  // --------------------------------------------------
+
+  const double sin_roll = std::sin(roll);
+  const double cos_roll = std::cos(roll);
+
+  yaw_rate =
+    (
+      imu.angular_velocity.y * sin_roll +
+      imu.angular_velocity.z * cos_roll
+    ) / cos_pitch;
+
+  // --------------------------------------------------
+  // Gyroscope covariance
+  // --------------------------------------------------
+
+  Eigen::Matrix3d gyro_covariance;
+
+  for (int row = 0; row < 3; ++row)
+  {
+    for (int col = 0; col < 3; ++col)
+    {
+      gyro_covariance(row, col) =
+        imu.angular_velocity_covariance[
+          row * 3 + col
+        ];
+    }
+  }
+
+  if (!gyro_covariance.allFinite())
+  {
+    return false;
+  }
+
+  // --------------------------------------------------
+  // Measurement Jacobian
+  // --------------------------------------------------
+
+  Eigen::RowVector3d J;
+
+  J <<
+    0.0,
+    sin_roll / cos_pitch,
+    cos_roll / cos_pitch;
+
+  // --------------------------------------------------
+  // Covariance propagation
+  // --------------------------------------------------
+
+  variance =
+    (J * gyro_covariance * J.transpose())(0, 0);
+
+  if (
+    !std::isfinite(yaw_rate) ||
+    !std::isfinite(variance) ||
+    variance < 0.0
+  )
+  {
+    return false;
+  }
+
+  variance = std::max(
+    variance,
+    imu_min_yaw_rate_variance_
+  );
+
+  return true;
+}
+
+void LocalizationNode::correctWithImu()
+{
+  // --------------------------------------------------
+  // Measurement age
+  // --------------------------------------------------
+
+  const rclcpp::Time now =
+    this->get_clock()->now();
+
+  const rclcpp::Time measurement_timestamp(
+    latest_imu_.header.stamp,
+    now.get_clock_type()
+  );
+
+  const double age =
+    (now - measurement_timestamp).seconds();
+
+  if (
+    age < 0.0 ||
+    age > imu_max_measurement_age_
+  )
+  {
+    return;
+  }
+
+  // --------------------------------------------------
+  // Extract IMU measurement
+  // --------------------------------------------------
+
+  double yaw_rate;
+  double variance;
+
+  if (!computeImuYawRate(
+    latest_imu_,
+    yaw_rate,
+    variance
+  ))
+  {
+    return;
+  }
+
+  ImuMeasurementVector measurement;
+
+  measurement(0) = yaw_rate;
+
+  // --------------------------------------------------
+  // Innovation
+  // --------------------------------------------------
+
+  const ImuMeasurementVector innovation =
+    measurement -
+    imu_measurement_matrix_ * state_;
+
+  // --------------------------------------------------
+  // Innovation covariance
+  // --------------------------------------------------
+
+  const double S =
+    (
+      imu_measurement_matrix_ *
+      state_covariance_ *
+      imu_measurement_matrix_.transpose()
+    )(0, 0) + variance;
+
+  if (!std::isfinite(S) || S <= 0.0)
+  {
+    return;
+  }
+
+  // --------------------------------------------------
+  // Kalman gain
+  // --------------------------------------------------
+
+  const ImuKalmanGain K =
+    (
+      state_covariance_ *
+      imu_measurement_matrix_.transpose()
+    ) / S;
+
+  // --------------------------------------------------
+  // State correction
+  // --------------------------------------------------
+
+  state_ += K * innovation;
+
+  state_(ROLL) = normalizeAngle(state_(ROLL));
+  state_(PITCH) = normalizeAngle(state_(PITCH));
+  state_(YAW) = normalizeAngle(state_(YAW));
+
+  // --------------------------------------------------
+  // Covariance correction — Joseph form
+  // --------------------------------------------------
+
+  const StateMatrix I =
+    StateMatrix::Identity();
+
+  const StateMatrix A =
+    I - K * imu_measurement_matrix_;
+
+  state_covariance_ =
+    (
+      A * state_covariance_ * A.transpose() +
+      variance * K * K.transpose()
+    ).eval();
+
+  // Preserve numerical symmetry
+  state_covariance_ =
+    (
+      0.5 *
+      (
+        state_covariance_ +
+        state_covariance_.transpose()
+      )
+    ).eval();
+
+  // --------------------------------------------------
+  // Temporary debugging
+  // --------------------------------------------------
+
+  RCLCPP_INFO_THROTTLE(
+    this->get_logger(),
+    *this->get_clock(),
+    1000,
+    "IMU fusion | Measured: %.6f | Estimated: %.6f | Innovation: %.6f | Gain WZ: %.4f",
+    yaw_rate,
+    state_(WZ),
+    innovation(0),
+    K(WZ, 0)
+  );
 }

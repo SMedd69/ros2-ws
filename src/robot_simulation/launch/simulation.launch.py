@@ -133,6 +133,19 @@ def generate_launch_description():
         output="screen"
     )
 
+    ground_truth_bridge = Node(
+        package="ros_gz_bridge",
+        executable="parameter_bridge",
+        name="ground_truth_bridge",
+        arguments=[
+            "/simulation/ground_truth/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry"
+        ],
+        parameters=[
+            {"use_sim_time": True}
+        ],
+        output="screen"
+    )
+
     # ================================================
     # Bridge clock
     # ================================================
@@ -151,5 +164,6 @@ def generate_launch_description():
         joint_state_bridge,
         cmd_vel_bridge,
         imu_bridge,
+        ground_truth_bridge,
         clock_bridge
     ])

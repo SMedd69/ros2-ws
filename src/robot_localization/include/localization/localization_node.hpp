@@ -54,10 +54,13 @@ private:
   void correctWithOdometry();
 
   void predictState(double dt);
-  void predictCovariance(const Eigen::Matrix<double, STATE_SIZE, STATE_SIZE>& F);
 
-  void publishLocalization();
+  void publishLocalization(const rclcpp::Time& timestamp);
   void estimatorTimerCallback();
+
+  void initializeImuMeasurementModel();
+  bool computeImuYawRate(const sensor_msgs::msg::Imu& imu, double& yaw_rate, double& variance) const;
+  void correctWithImu();
 
   // Sources
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odometry_subscriber_;
@@ -88,6 +91,11 @@ private:
   bool odometry_received_;
   bool imu_received_;
 
+  bool new_imu_available_;
+
+  double imu_max_measurement_age_;
+  double imu_min_yaw_rate_variance_;
+
   // Fusion parameter
   double position_variance_;
   double orientation_variance_;
@@ -99,7 +107,14 @@ private:
   // --------------------------------------------------
   using StateVector = Eigen::Matrix<double, STATE_SIZE, 1>;
   using StateMatrix = Eigen::Matrix<double, STATE_SIZE, STATE_SIZE>;
+
+  using ImuMeasurementVector = Eigen::Matrix<double, 1, 1>;
+  using ImuMeasurementMatrix = Eigen::Matrix<double, 1, STATE_SIZE>;
+  using ImuKalmanGain = Eigen::Matrix<double, STATE_SIZE, 1>;
+
+  ImuMeasurementMatrix imu_measurement_matrix_;
   
+  void predictCovariance(const StateMatrix& F);
   StateMatrix computeStateJacobian(double dt) const;
 
   StateVector state_;

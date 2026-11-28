@@ -27,6 +27,17 @@
     <xacro:property name="caster_width" value="0.02"/>
 
     <!-- ================================================== -->
+    <!-- REPÈRE RACINE                                      -->
+    <!-- ================================================== -->
+    <link name="base_root"/>
+
+    <joint name="base_root_joint" type="fixed">
+        <parent link="base_root"/>
+        <child link="base_link"/>
+        <origin xyz="0 0 0" rpy="0 0 0"/>
+    </joint>
+
+    <!-- ================================================== -->
     <!-- CHÂSSIS                                            -->
     <!-- ================================================== -->
     <link name="base_link">
@@ -429,10 +440,32 @@
         </plugin>
     </gazebo>
 
+    <!-- ================================================== -->
+    <!-- GROUND TRUTH ODOMETRY                              -->
+    <!-- ================================================== -->
+    <gazebo>
+        <plugin
+            filename="gz-sim-odometry-publisher-system"
+            name="gz::sim::systems::OdometryPublisher">
+
+            <odom_frame>world</odom_frame>
+            <robot_base_frame>base_root</robot_base_frame>
+
+            <odom_publish_frequency>100</odom_publish_frequency>
+
+            <odom_topic>/simulation/ground_truth/odometry</odom_topic>
+            <tf_topic>/simulation/ground_truth/tf</tf_topic>
+
+            <dimensions>3</dimensions>
+        </plugin>
+    </gazebo>
+
     <gazebo reference="imu_link">
         <sensor name="imu_sensor" type="imu">
 
             <topic>/simulation/imu</topic>
+
+            <gz_frame_id>imu_link</gz_frame_id>
 
             <update_rate>100</update_rate>
 

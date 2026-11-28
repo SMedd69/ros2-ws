@@ -66,7 +66,7 @@ void OdometryNode::publishOdometry(const rclcpp::Time& timestamp)
   odometry.header.stamp = timestamp;
   odometry.header.frame_id = "odom";
 
-  odometry.child_frame_id = "base_link";
+  odometry.child_frame_id = "base_root";
 
   // Postition
   odometry.pose.pose.position.x = x_;
@@ -103,7 +103,7 @@ void OdometryNode::publishTransform(const rclcpp::Time& timestamp)
   transform.header.stamp = timestamp;
 
   transform.header.frame_id = "odom";
-  transform.child_frame_id = "base_link";
+  transform.child_frame_id = "base_root";
 
   // Position
   transform.transform.translation.x = x_;
