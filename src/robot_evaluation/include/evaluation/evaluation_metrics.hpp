@@ -13,7 +13,7 @@
 class EvaluationMetrics
 {
 public:
-    EvaluationMetrics() = default;
+    explicit EvaluationMetrics(double minimum_linear_rmse = 1e-4, double minimum_angular_rmse = 1e-4);
 
     bool add(const EvaluationSample& sample);
 
@@ -27,26 +27,22 @@ public:
 
 private:
 
-    bool validateTimestamp(
-        const rclcpp::Time& timestamp
-    ) const;
+    bool validateTimestamp(const rclcpp::Time& timestamp) const;
 
     static std::optional<double> computeImprovement(
         double reference_rmse,
-        double estimated_rmse
+        double estimated_rmse,
+        double minimum_reference_rmse
     );
 
     PoseErrorMetrics odometry_metrics_;
-
     PoseErrorMetrics localization_metrics_;
 
-    rclcpp::Time start_timestamp_{
-        0, 0, RCL_ROS_TIME
-    };
+    rclcpp::Time start_timestamp_{ 0, 0, RCL_ROS_TIME };
+    rclcpp::Time end_timestamp_{ 0, 0, RCL_ROS_TIME };
 
-    rclcpp::Time end_timestamp_{
-        0, 0, RCL_ROS_TIME
-    };
+    double minimum_linear_rmse_;
+    double minimum_angular_rmse_;
 };
 
 #endif

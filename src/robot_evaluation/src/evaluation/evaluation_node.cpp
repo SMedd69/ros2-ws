@@ -93,6 +93,34 @@ EvaluationNode::EvaluationNode()
         5.0
     );
 
+    const double minimum_linear_rmse =
+        this->declare_parameter<double>(
+            "minimum_linear_rmse",
+            1e-4
+        );
+
+    const double minimum_angular_rmse =
+        this->declare_parameter<double>(
+            "minimum_angular_rmse",
+            1e-4
+        );
+
+    metrics_ = EvaluationMetrics(
+        minimum_linear_rmse,
+        minimum_angular_rmse
+    );
+
+    RCLCPP_INFO(
+        this->get_logger(),
+
+        "Minimum reference RMSE"
+        " | Linear: %.8f m"
+        " | Angular: %.8f rad",
+
+        minimum_linear_rmse,
+        minimum_angular_rmse
+    );
+
     if (!std::isfinite(report_interval_) ||
         report_interval_ < 0.1 ||
         report_interval_ > 3600.0)

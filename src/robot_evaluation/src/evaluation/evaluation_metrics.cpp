@@ -1,10 +1,29 @@
 #include "evaluation/evaluation_metrics.hpp"
 
 #include <cmath>
+#include <stdexcept>
 
-bool EvaluationMetrics::validateTimestamp(
-    const rclcpp::Time& timestamp
-) const
+EvaluationMetrics::EvaluationMetrics(double minimum_linear_rmse, double minimum_angular_rmse)
+    : minimum_linear_rmse_(minimum_linear_rmse), minimum_angular_rmse_(minimum_angular_rmse)
+{
+    if (!std::isfinite(minimum_linear_rmse_) || minimum_linear_rmse_ <= 0.0)
+    {
+        throw std::invalid_argument(
+            "minimum_linear_rmse must be finite "
+            "and strictly positive"
+        );
+    }
+
+    if (!std::isfinite(minimum_angular_rmse_) || minimum_angular_rmse_ <= 0.0)
+    {
+        throw std::invalid_argument(
+            "minimum_angular_rmse must be finite "
+            "and strictly positive"
+        );
+    }
+}
+
+bool EvaluationMetrics::validateTimestamp(const rclcpp::Time& timestamp) const
 {
     if (timestamp.get_clock_type() != RCL_ROS_TIME)
     {
@@ -24,29 +43,26 @@ bool EvaluationMetrics::validateTimestamp(
     return true;
 }
 
-std::optional<double>
-EvaluationMetrics::computeImprovement(
-    double reference_rmse,
-    double estimated_rmse
-)
+std::optional<double> EvaluationMetrics::computeImprovement(double reference_rmse, double estimated_rmse, double minimum_reference_rmse)
 {
-    if (!std::isfinite(reference_rmse) ||
-        !std::isfinite(estimated_rmse))
+    if (!std::isfinite(reference_rmse) || !std::isfinite(estimated_rmse) || !std::isfinite(minimum_reference_rmse))
     {
         return std::nullopt;
     }
 
-    if (reference_rmse <= 0.0 ||
-        estimated_rmse < 0.0)
+    if (reference_rmse < 0.0 || estimated_rmse < 0.0 || minimum_reference_rmse <= 0.0)
     {
         return std::nullopt;
     }
 
-    const double improvement =
-        100.0 * (
-            1.0 -
-            estimated_rmse / reference_rmse
-        );
+    // Relative comparison is not meaningful
+    // when the reference RMSE is too small.
+    if (reference_rmse < minimum_reference_rmse)
+    {
+        return std::nullopt;
+    }
+
+    const double improvement = 100.0 * (1.0 - estimated_rmse / reference_rmse);
 
     if (!std::isfinite(improvement))
     {
@@ -56,12 +72,9 @@ EvaluationMetrics::computeImprovement(
     return improvement;
 }
 
-bool EvaluationMetrics::add(
-    const EvaluationSample& sample
-)
+bool EvaluationMetrics::add(const EvaluationSample& sample)
 {
-    const auto& timestamp =
-        sample.aligned_sample.timestamp;
+    const auto& timestamp = sample.aligned_sample.timestamp;
 
     if (!validateTimestamp(timestamp))
     {
@@ -72,19 +85,16 @@ bool EvaluationMetrics::add(
 
     // Create temporary copies.
     auto odometry = odometry_metrics_;
-
     auto localization = localization_metrics_;
 
     // Update both estimators.
-    if (!odometry.add(sample.odometry_error) ||
-        !localization.add(sample.localization_error))
+    if (!odometry.add(sample.odometry_error) || !localization.add(sample.localization_error))
     {
         return false;
     }
 
     // Commit both updates.
     odometry_metrics_ = odometry;
-
     localization_metrics_ = localization;
 
     if (first_sample)
@@ -112,40 +122,17 @@ EvaluationReport EvaluationMetrics::getReport() const
 
     report.end_timestamp = end_timestamp_;
 
-    report.duration =
-        (end_timestamp_ - start_timestamp_).seconds();
+    report.duration = (end_timestamp_ - start_timestamp_).seconds();
 
     // Retrieve estimator statistics.
-    report.odometry =
-        odometry_metrics_.getSummary();
-
-    report.localization =
-        localization_metrics_.getSummary();
+    report.odometry = odometry_metrics_.getSummary();
+    report.localization = localization_metrics_.getSummary();
 
     // Compute RMSE improvements.
-    report.improvement.position =
-        computeImprovement(
-            report.odometry.position.rmse,
-            report.localization.position.rmse
-        );
-
-    report.improvement.longitudinal =
-        computeImprovement(
-            report.odometry.longitudinal.rmse,
-            report.localization.longitudinal.rmse
-        );
-
-    report.improvement.lateral =
-        computeImprovement(
-            report.odometry.lateral.rmse,
-            report.localization.lateral.rmse
-        );
-
-    report.improvement.yaw =
-        computeImprovement(
-            report.odometry.yaw.rmse,
-            report.localization.yaw.rmse
-        );
+    report.improvement.position = computeImprovement(report.odometry.position.rmse, report.localization.position.rmse, minimum_linear_rmse_);
+    report.improvement.longitudinal = computeImprovement(report.odometry.longitudinal.rmse, report.localization.longitudinal.rmse, minimum_linear_rmse_);
+    report.improvement.lateral = computeImprovement(report.odometry.lateral.rmse, report.localization.lateral.rmse, minimum_linear_rmse_);
+    report.improvement.yaw = computeImprovement(report.odometry.yaw.rmse, report.localization.yaw.rmse, minimum_angular_rmse_);
 
     return report;
 }

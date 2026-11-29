@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <stdexcept>
 
 #include <rclcpp/rclcpp.hpp>
 
@@ -1103,3 +1104,348 @@ TEST_F(EvaluationMetricsTest, Reset)
         EPSILON
     );
 }
+
+TEST_F(EvaluationMetricsTest, InvalidLinearThreshold)
+{
+    EXPECT_THROW(
+        EvaluationMetrics(0.0, 1e-4),
+        std::invalid_argument
+    );
+
+    EXPECT_THROW(
+        EvaluationMetrics(-1.0, 1e-4),
+        std::invalid_argument
+    );
+
+    EXPECT_THROW(
+        EvaluationMetrics(
+            std::numeric_limits<double>::quiet_NaN(),
+            1e-4
+        ),
+        std::invalid_argument
+    );
+
+    EXPECT_THROW(
+        EvaluationMetrics(
+            std::numeric_limits<double>::infinity(),
+            1e-4
+        ),
+        std::invalid_argument
+    );
+}
+
+TEST_F(EvaluationMetricsTest, InvalidAngularThreshold)
+{
+    EXPECT_THROW(
+        EvaluationMetrics(1e-4, 0.0),
+        std::invalid_argument
+    );
+
+    EXPECT_THROW(
+        EvaluationMetrics(1e-4, -1.0),
+        std::invalid_argument
+    );
+
+    EXPECT_THROW(
+        EvaluationMetrics(
+            1e-4,
+            std::numeric_limits<double>::quiet_NaN()
+        ),
+        std::invalid_argument
+    );
+
+    EXPECT_THROW(
+        EvaluationMetrics(
+            1e-4,
+            std::numeric_limits<double>::infinity()
+        ),
+        std::invalid_argument
+    );
+}
+
+TEST_F(EvaluationMetricsTest, NearZeroLinearReference)
+{
+    ASSERT_TRUE(metrics_.add(
+        makeSample(
+            1.0,
+            makeError(1e-10, 1e-10),
+            makeError(1e-7, 1e-7)
+        )
+    ));
+
+    const auto report = metrics_.getReport();
+
+    EXPECT_FALSE(
+        report.improvement.position.has_value()
+    );
+
+    EXPECT_FALSE(
+        report.improvement.longitudinal.has_value()
+    );
+
+    EXPECT_FALSE(
+        report.improvement.lateral.has_value()
+    );
+
+    expectConsistentCounts(report, 1u);
+}
+
+TEST_F(EvaluationMetricsTest, NearZeroAngularReference)
+{
+    ASSERT_TRUE(metrics_.add(
+        makeSample(
+            1.0,
+            makeError(0.0, 0.0, 1e-10),
+            makeError(0.0, 0.0, 1e-6)
+        )
+    ));
+
+    const auto report = metrics_.getReport();
+
+    EXPECT_FALSE(
+        report.improvement.yaw.has_value()
+    );
+
+    EXPECT_NEAR(
+        report.odometry.yaw.rmse,
+        1e-10,
+        1e-15
+    );
+
+    EXPECT_NEAR(
+        report.localization.yaw.rmse,
+        1e-6,
+        1e-15
+    );
+}
+
+TEST_F(EvaluationMetricsTest, ReferenceBelowThreshold)
+{
+    ASSERT_TRUE(metrics_.add(
+        makeSample(
+            1.0,
+            makeError(5e-5, 0.0, 5e-5),
+            makeError(2e-5, 0.0, 2e-5)
+        )
+    ));
+
+    const auto improvement =
+        metrics_.getReport().improvement;
+
+    EXPECT_FALSE(improvement.position.has_value());
+
+    EXPECT_FALSE(
+        improvement.longitudinal.has_value()
+    );
+
+    EXPECT_FALSE(improvement.yaw.has_value());
+}
+
+TEST_F(EvaluationMetricsTest, ReferenceAtThreshold)
+{
+    ASSERT_TRUE(metrics_.add(
+        makeSample(
+            1.0,
+            makeError(1e-4, 0.0, 1e-4),
+            makeError(5e-5, 0.0, 5e-5)
+        )
+    ));
+
+    const auto improvement =
+        metrics_.getReport().improvement;
+
+    ASSERT_TRUE(improvement.position.has_value());
+
+    ASSERT_TRUE(
+        improvement.longitudinal.has_value()
+    );
+
+    ASSERT_TRUE(improvement.yaw.has_value());
+
+    EXPECT_NEAR(
+        improvement.position.value(),
+        50.0,
+        EPSILON
+    );
+
+    EXPECT_NEAR(
+        improvement.longitudinal.value(),
+        50.0,
+        EPSILON
+    );
+
+    EXPECT_NEAR(
+        improvement.yaw.value(),
+        50.0,
+        EPSILON
+    );
+}
+
+TEST_F(EvaluationMetricsTest, ReferenceAboveThreshold)
+{
+    ASSERT_TRUE(metrics_.add(
+        makeSample(
+            1.0,
+            makeError(2e-4, 0.0, 2e-4),
+            makeError(3e-4, 0.0, 3e-4)
+        )
+    ));
+
+    const auto improvement =
+        metrics_.getReport().improvement;
+
+    ASSERT_TRUE(improvement.position.has_value());
+
+    ASSERT_TRUE(improvement.yaw.has_value());
+
+    EXPECT_NEAR(
+        improvement.position.value(),
+        -50.0,
+        EPSILON
+    );
+
+    EXPECT_NEAR(
+        improvement.yaw.value(),
+        -50.0,
+        EPSILON
+    );
+}
+
+TEST_F(EvaluationMetricsTest, CustomThresholds)
+{
+    EvaluationMetrics metrics(
+        0.01,
+        0.001
+    );
+
+    ASSERT_TRUE(metrics.add(
+        makeSample(
+            1.0,
+            makeError(0.005, 0.0, 0.01),
+            makeError(0.0025, 0.0, 0.005)
+        )
+    ));
+
+    const auto improvement =
+        metrics.getReport().improvement;
+
+    EXPECT_FALSE(improvement.position.has_value());
+
+    EXPECT_FALSE(
+        improvement.longitudinal.has_value()
+    );
+
+    ASSERT_TRUE(improvement.yaw.has_value());
+
+    EXPECT_NEAR(
+        improvement.yaw.value(),
+        50.0,
+        EPSILON
+    );
+}
+
+TEST_F(
+    EvaluationMetricsTest,
+    ThresholdDoesNotAlterStatistics
+)
+{
+    EvaluationMetrics low_threshold(
+        1e-8,
+        1e-8
+    );
+
+    EvaluationMetrics high_threshold(
+        0.01,
+        0.01
+    );
+
+    for (int i = 1; i <= 10; ++i)
+    {
+        const double value =
+            static_cast<double>(i) * 1e-5;
+
+        const auto sample = makeSample(
+            static_cast<double>(i),
+            makeError(value, value, value),
+            makeError(
+                value * 0.5,
+                value * 0.5,
+                value * 0.5
+            )
+        );
+
+        ASSERT_TRUE(low_threshold.add(sample));
+
+        ASSERT_TRUE(high_threshold.add(sample));
+    }
+
+    const auto low_report =
+        low_threshold.getReport();
+
+    const auto high_report =
+        high_threshold.getReport();
+
+    expectEqualPoseSummaries(
+        low_report.odometry,
+        high_report.odometry
+    );
+
+    expectEqualPoseSummaries(
+        low_report.localization,
+        high_report.localization
+    );
+
+    expectConsistentCounts(low_report, 10u);
+
+    expectConsistentCounts(high_report, 10u);
+
+    ASSERT_TRUE(
+        low_report.improvement.position.has_value()
+    );
+
+    EXPECT_NEAR(
+        low_report.improvement.position.value(),
+        50.0,
+        EPSILON
+    );
+
+    EXPECT_FALSE(
+        high_report.improvement.position.has_value()
+    );
+}
+
+TEST_F(
+    EvaluationMetricsTest,
+    ResetPreservesThresholds
+)
+{
+    EvaluationMetrics metrics(
+        0.01,
+        0.001
+    );
+
+    const auto sample = makeSample(
+        1.0,
+        makeError(0.005, 0.0, 0.01),
+        makeError(0.0025, 0.0, 0.005)
+    );
+
+    ASSERT_TRUE(metrics.add(sample));
+
+    const auto previous =
+        metrics.getReport();
+
+    metrics.reset();
+
+    EXPECT_TRUE(metrics.empty());
+
+    EXPECT_EQ(metrics.count(), 0u);
+
+    ASSERT_TRUE(metrics.add(sample));
+
+    expectEqualReports(
+        metrics.getReport(),
+        previous
+    );
+}
+
